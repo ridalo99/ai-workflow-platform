@@ -2,27 +2,75 @@
 
 [![CI auf main](https://github.com/ridalo99/ai-workflow-platform/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ridalo99/ai-workflow-platform/actions/workflows/ci.yml)
 
-Lokales Lernprojekt für Dokumentenverarbeitung. Lade eine Textdatei oder ein PDF mit Textebene hoch, speichere einen Extraktionsworkflow und wende ihn auf ein Dokument an. Das Dashboard zeigt Dokumente, Workflows und gespeicherte Ausführungen. Der Server speichert Dateinamen und Text, nicht die ursprünglichen Dateien.
+Eine lokale Web-App, die aus einer Beispielrechnung E-Mail-Adresse, Datum und Betrag extrahiert und jede Ausführung nachvollziehbar speichert. Die regelbasierte Demo läuft ohne KI-Modell. Optional kann Ollama einen Betrag mit Textbeleg vorschlagen; ein Mensch prüft den Wert vor dem Export. Ein separater Java-Dienst bewertet den geprüften Betrag anhand einer konfigurierbaren Freigaberegel.
+
+[▶ 15-Sekunden-Demo (MP4)](docs/demo/workflow-demo.mp4?raw=true) · [Lokal starten](#lokal-starten) · [Architektur](#architektur)
 
 ## Demo
 
-[Kurze Bildschirmaufnahme ansehen (WebM)](https://raw.githubusercontent.com/ridalo99/ai-workflow-platform/main/docs/demo/workflow-demo.webm)
+1. **Upload:** Die Textvorschau zeigt den Inhalt der Beispielrechnung.
+2. **Ausführung:** Der gewählte Workflow extrahiert E-Mail, Datum und Betrag im Hintergrund.
+3. **Ergebnis:** Die App zeigt den abgeschlossenen Auftrag mit **149,90 EUR**; der gespeicherte Lauf ist erneut abrufbar.
 
-Im Beispiel lädt Workflow Studio eine Rechnung als Textdatei, extrahiert E-Mail-Adresse, Datum und Betrag im Hintergrund und zeigt das gespeicherte Ergebnis.
+[![Demo: fertiges Extraktionsergebnis mit E-Mail, Datum und Betrag](docs/demo/03-ergebnis.png)](docs/demo/workflow-demo.mp4?raw=true)
 
-### Dokument hochladen und prüfen
+[Upload als Bild](docs/demo/01-dokument.png) · [Workflow als Bild](docs/demo/02-workflow.png)
 
-![Dokumentansicht mit der Textvorschau der Beispielrechnung](docs/demo/01-dokument.png)
+## Lokal starten
 
-### Workflow konfigurieren und ausführen
+**Voraussetzungen:** Git und laufendes Docker mit Compose v2 (z. B. Docker Desktop). Für den ersten Build ist Internetzugriff nötig.
 
-![Workflow für Rechnungsdaten mit ausgewähltem Beispieldokument](docs/demo/02-workflow.png)
+```sh
+git clone https://github.com/ridalo99/ai-workflow-platform.git
+cd ai-workflow-platform
+docker compose up --build -d
+docker compose ps
+```
 
-### Ergebnis ansehen
+Öffne [Workflow Studio](http://localhost:5173) oder die [API-Dokumentation](http://localhost:8000/docs). Die App benötigt kein Konto, die Demo kein Ollama. Port 8000 und 5173 müssen frei sein. Beim ersten Start kann der Build etwas dauern.
 
-![Abgeschlossener Auftrag mit E-Mail-Adresse, Datum und 149,90 EUR](docs/demo/03-ergebnis.png)
+```sh
+docker compose logs -f web api worker  # Diagnose, falls die App nicht startet
+docker compose down                   # Beenden; Datenbank-Volume bleibt erhalten
+```
+
+<details>
+<summary>Alternativ ohne Docker (SQLite)</summary>
+
+Voraussetzungen: Python 3.13 und Node.js 22.12+. Im geklonten Projektordner einmalig installieren (macOS/Linux):
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+npm --prefix frontend ci
+```
+
+Dann im Projektordner je einen Befehl in einem eigenen Terminal ausführen:
+
+```sh
+.venv/bin/uvicorn app:app --reload
+.venv/bin/python worker.py
+npm --prefix frontend run dev
+```
+
+API und Worker verwenden standardmäßig dieselbe SQLite-Datei; beide müssen laufen. Die Freigaberegel braucht zusätzlich den unten beschriebenen Java-Dienst. Nutze nur Beispieldaten: Die App hat keine Anmeldung.
+
+</details>
+
+## Dein erster Durchlauf
+
+1. Lade `beispiel.txt` unter „Dokumente“ hoch und öffne die Textvorschau.
+2. Lege unter „Workflows“ einen Workflow „Rechnung“ mit E-Mail, Datum und Betrag an.
+3. Wähle das Dokument und den Workflow und klicke „Ausführen“.
+4. Du solltest `demo@example.org`, `01.12.2026` und `149,90 EUR` sehen. Lade die Seite neu: Das Ergebnis bleibt in der Datenbank.
 
 ## Architektur
+
+![Datenfluss zwischen React, FastAPI, Datenbank, Worker und optionalen Diensten](docs/architecture.svg)
+
+<details>
+<summary>Diagramm als Mermaid-Quelle</summary>
+
 
 ```mermaid
 flowchart LR
@@ -32,6 +80,8 @@ flowchart LR
     Worker -->|Optionale KI-Extraktion| Ollama["Ollama"]
     API -->|REST: geprüfter Betrag in Cent| Approval["Java 21 / Spring Boot"]
 ```
+
+</details>
 
 Die API speichert Uploads und Workflow-Konfigurationen. Beim Start legt sie einen Auftrag an und antwortet mit HTTP 202. Der Worker verarbeitet den Auftrag und speichert das Ergebnis. React fragt den Status ab.
 
@@ -55,34 +105,6 @@ GitHub Actions führt bei jedem Push und Pull Request die Python-Tests und den R
 Java-Tests lokal ausführen mit `mvn -f approval-service/pom.xml verify`. Die JUnit-Tests prüfen Grenzwerte und ungültige JSON-Eingaben über Spring MVC. Die FastAPI-Tests prüfen den HTTP-Vertrag, die Verwendung des gespeicherten Prüfwerts sowie die Fehlerbehandlung und den weiterhin verfügbaren Export.
 
 Bei der Einführung des Freigabedienstes liefen lokal **10 JUnit-5-Testfälle mit Java 21** und **22 Python-Tests** erfolgreich.
-
-## Start
-
-Mit Docker Desktop: `docker compose up --build`. Öffne http://localhost:5173 für die App und http://localhost:8000/docs für die OpenAPI-Oberfläche. Compose verwendet PostgreSQL.
-
-Ohne Docker (Python 3.13 und Node.js 22.12+): im Projektordner:
-
-```sh
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-.venv/bin/uvicorn app:app --reload
-```
-
-Zweites Terminal, ebenfalls im Projektordner:
-
-```sh
-npm --prefix frontend ci
-npm --prefix frontend run dev
-```
-
-Dieser Modus verwendet standardmäßig SQLite. Beide Varianten sind lokale Einzelplatz-Demos ohne Anmeldung. Zum Ausprobieren Beispieldaten verwenden.
-
-## Dein erster Durchlauf
-
-1. Lade `beispiel.txt` unter „Dokumente“ hoch und öffne die Textvorschau.
-2. Lege unter „Workflows“ einen Workflow „Rechnung“ mit E-Mail, Datum und Betrag an.
-3. Wähle das Dokument und den Workflow und klicke „Ausführen“.
-4. Du solltest `demo@example.org`, `01.12.2026` und `149,90 EUR` sehen. Lade die Seite neu: Das Ergebnis bleibt in der Datenbank.
 
 ## Lerne den Datenfluss
 
